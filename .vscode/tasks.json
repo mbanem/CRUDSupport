@@ -1,0 +1,58 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "watch",
+			"type": "shell",
+			"command": "pnpm run watch",
+			"problemMatcher": ["$tsc-watch"],
+			"isBackground": true,
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			},
+			"presentation": {
+				"reveal": "silent",
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "watch:extension",
+			"type": "shell",
+			"command": "pnpm run watch:extension",
+			"problemMatcher": ["$tsc-watch"],
+			"isBackground": true
+		},
+		{
+			"label": "watch:webview",
+			"type": "shell",
+			"command": "pnpm run --filter webview-ui dev",
+			"problemMatcher": [],
+			"isBackground": true
+		},
+		{
+			"label": "pnpm ix",
+			"type": "shell",
+			"command": "pnpm ix",
+			"problemMatcher": []
+		},
+		{
+			"label": "Build, Install & Reload Host",
+			"dependsOn": ["pnpm ix"],
+			"type": "shell",
+			"command": "echo ${input:reloadHost}",
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "never",
+				"close": true
+			}
+		}
+	],
+	"inputs": [
+		{
+			"id": "reloadHost",
+			"type": "command",
+			"command": "workbench.action.restartExtensionHost"
+		}
+	]
+}

@@ -1,0 +1,6 @@
+{
+	"files.exclude": {
+		"**/*.yaml": false
+	},
+	"collapse-terminal.tasks": "pnpm ix, pnpm check, pnpm dev"
+}

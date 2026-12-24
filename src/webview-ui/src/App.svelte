@@ -1,0 +1,237 @@
+<script lang="ts">
+	// vscode is kept as a singleton and imported at every component w=if needed
+	import { vscode } from '$lib/utils/helpers.browser';
+	import { onMount, type Component } from 'svelte';
+	import '$lib/styles/themes.scss';
+	import { applyTheme, getIcon, getInitialTheme, type Theme } from '$lib/utils/toggle-theme';
+	// import Modal from '$lib/components/ModalDlg.svelte';
+
+	let theme = $state<Theme>('light');
+	function toggleTheme() {
+		theme = theme === 'dark' ? 'light' : 'dark';
+	}
+	theme = getInitialTheme();
+	$effect(() => {
+		applyTheme(theme);
+	});
+
+	type PageKey = 'OrmOne' | 'OrmThree';
+	type TImports = typeof import('./OrmOne.svelte') | typeof import('./OrmThree.svelte');
+
+	const pages = {
+		OrmOne: () => import('./OrmOne.svelte'),
+		OrmThree: () => import('./OrmThree.svelte'),
+	} as const satisfies Record<PageKey, () => Promise<TImports>>;
+
+	type AboutKey = 'OrmOneAbout' | 'OrmThreeAbout' | 'ConfigAbout';
+	type AboutImports = typeof import('./OrmOneAbout.svelte') | typeof import('./ConfigAbout.svelte');
+
+	// Matches your PascalCase filenames: OrmOneAbout.svelte & OrmThreeAbout.svelte
+	const aboutPages = {
+		OrmOneAbout: () => import('./OrmOneAbout.svelte'),
+		OrmThreeAbout: () => import('./OrmThreeAbout.svelte'),
+		ConfigAbout: () => import('./ConfigAbout.svelte'),
+	} as const satisfies Record<AboutKey, () => Promise<AboutImports>>;
+
+	let isInstalling = $state(false);
+	let key = $state<PageKey>('OrmOne');
+	let akey = $state<AboutKey>('OrmOneAbout');
+	let workerPageActive = $state(false);
+
+	const aboutKeyFor: Record<PageKey, AboutKey> = {
+		OrmOne: 'OrmOneAbout',
+		OrmThree: 'OrmThreeAbout',
+	};
+	// Cache both promises so toggling never re-triggers {#await} or resets form state
+	let currentPagePromise = $derived(pages[key]());
+	let currentAboutPromise = $derived(aboutPages[akey]());
+
+	// this is `About This ${key} Page` button handler for working
+	// pages OrmOne,... by adding About on their name but for ConfigAbout
+	// the command comes from ormOne post message to App.svelte and it
+	// sets appKey to 'ConfigAbout' to be shown
+	function toggleAboutPage() {
+		if (!workerPageActive) {
+			akey = aboutKeyFor[key]; // ← writes to the real $state
+		}
+		workerPageActive = !workerPageActive;
+	}
+	export function toggleInstalling(installing: boolean) {
+		isInstalling = installing;
+	}
+
+	function getInitialPage(): PageKey {
+		let initialPage: PageKey = 'OrmOne';
+		if ((window as any).__INITIAL_PAGE) {
+			initialPage = (window as any).__INITIAL_PAGE as PageKey;
+			console.log(`[App] Found window.__INITIAL_PAGE = ${initialPage}`);
+			delete (window as any).__INITIAL_PAGE;
+		} else {
+			const appDiv = document.getElementById('app');
+			initialPage = (appDiv?.dataset.initialPage as PageKey) || 'OrmOne';
+		}
+		return initialPage;
+	}
+
+	// extension sent from context.globalState
+	let appSettings: TAppSettings = {
+		showConfigAbout: false,
+		pendingExists: false,
+	};
+	onMount(() => {
+		// get all app setting flags
+		vscode.postMessage({
+			command: 'updateSettings',
+			settings: appSettings,
+			return: true,
+		});
+
+		key = getInitialPage();
+
+		const handler = (event: MessageEvent) => {
+			try {
+				const msg = event.data;
+				switch (msg.command) {
+					case 'CRUD_Settings':
+						appSettings = msg.settings as TAppSettings;
+						break;
+					case 'showPage': {
+						const payload = msg.payload as PageKey;
+						if (payload in pages) {
+							key = payload;
+							workerPageActive = false; // Return to main form when switching pages
+						}
+						if (msg.error && msg.error === 'pending found') {
+							vscode.postMessage({
+								command: 'clearPendingState',
+							});
+						}
+						break;
+					}
+					case 'prismaInitDone':
+						key = 'OrmThree';
+						workerPageActive = false;
+						break;
+					case 'showConfigAbout':
+						// in this case the 'About this Page' is not in command
+						// as the ormOne requires the configAbout to be shown
+						akey = 'ConfigAbout';
+						workerPageActive = true;
+						break;
+				}
+			} catch (err: unknown) {
+				const msg = err instanceof Error ? err.message : String(err);
+				console.log('[App] message handler err', msg);
+			}
+		};
+		window.addEventListener('message', handler);
+
+		return () => {
+			window.removeEventListener('message', handler);
+		};
+	});
+
+	function closeTheApp() {
+		vscode.postMessage({
+			command: 'close',
+			payload: 'close the extension',
+		});
+	}
+</script>
+
+<nav>
+	<button class="button" style="width:12rem;" onclick={toggleAboutPage} disabled={isInstalling}>
+		{workerPageActive ? `Back to ${key}` : `About This ${key} Page`}
+	</button>
+
+	<button class="button push-right" style="width:5rem;" onclick={closeTheApp}>
+		{isInstalling ? 'cancel' : 'close'}
+	</button>
+	<button class="icon-btn" onclick={toggleTheme} aria-label="Toggle theme">
+		<span class="icon">{getIcon(theme)}</span>
+	</button>
+</nav>
+<!-- Worker Pages -->
+<div class="main" class:hidden={workerPageActive}>
+	{#await currentPagePromise}
+		<div>Loading page...</div>
+	{:then module}
+		<module.default {toggleInstalling} />
+	{:catch error}
+		<div>Error: {error.message || String(error)}</div>
+	{/await}
+</div>
+<!-- About Pages -->
+<div class="about-page" class:hidden={!workerPageActive}>
+	{#await currentAboutPromise}
+		<div>Loading page...</div>
+	{:then aboutModule}
+		<aboutModule.default {toggleAboutPage} />
+	{:catch error}
+		<div>Error loading info: {error.message || String(error)}</div>
+	{/await}
+</div>
+
+<style lang="scss">
+	.on-top {
+		z-index: 9999;
+	}
+	nav {
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		gap: 10px;
+		width: 100%;
+		height: 1.9rem;
+		padding: 0 0.75rem;
+		box-sizing: border-box;
+		font-size: 13px;
+		color: var(--cr-text);
+		background-color: var(--bg);
+
+		.push-right {
+			margin-left: auto;
+		}
+
+		.button {
+			@include button();
+		}
+
+		.icon-btn {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			padding: 2px 6px;
+			border: 1px solid gray;
+			border-radius: 4px;
+			background-color: var(--icon-bg);
+			color: inherit;
+			font-size: 12px;
+			cursor: pointer;
+		}
+	}
+
+	.main,
+	.about-page {
+		position: relative;
+		width: 100%;
+		height: calc(100vh - 1.9rem);
+		margin: 0;
+		box-sizing: border-box;
+		color: var(--cr-text);
+		background-color: var(--bg);
+	}
+
+	.main {
+		padding: 0;
+	}
+
+	.about-page {
+		padding: 1rem 1.25rem;
+		overflow-y: auto;
+	}
+
+	.hidden {
+		display: none;
+	}
+</style>
